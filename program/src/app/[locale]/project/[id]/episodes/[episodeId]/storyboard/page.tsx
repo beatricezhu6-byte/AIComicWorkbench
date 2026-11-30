@@ -33,6 +33,7 @@ import {
   List,
   ChevronDown,
   GitCompare,
+  Zap,
 } from "lucide-react";
 import { InlineModelPicker } from "@/components/editor/model-selector";
 import { VideoRatioPicker } from "@/components/editor/video-ratio-picker";
@@ -78,6 +79,12 @@ export default function EpisodeStoryboardPage() {
   const [compareMode, setCompareMode] = useState(false);
   const [generatingRefPrompts, setGeneratingRefPrompts] = useState(false);
   const [generatingKeyframeAssets, setGeneratingKeyframeAssets] = useState(false);
+  const [oneClickRunning, setOneClickRunning] = useState(false);
+  const [oneClickResult, setOneClickResult] = useState<{
+    steps: Array<{ name: string; status: string; detail?: string }>;
+    message?: string;
+    finalVideoUrl?: string | null;
+  } | null>(null);
 
   const currentEpisodeId = useProjectStore((s) => s.currentEpisodeId);
   const episodeStoreEpisodes = useEpisodeStore((s) => s.episodes);
@@ -212,6 +219,41 @@ export default function EpisodeStoryboardPage() {
     setGenerating(false);
     await fetchProject(project.id, useProjectStore.getState().currentEpisodeId!);
     setSelectedVersionId(null); // derived value will auto-select latest
+  }
+
+  // One-click mock pipeline: script → shots → frames → video prompts → videos → assemble
+  async function handleOneClick() {
+    if (!project) return;
+    if (!textGuard()) return;
+    setOneClickRunning(true);
+    setOneClickResult(null);
+    try {
+      const res = await apiFetch(`/api/projects/${project.id}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "one_click_pipeline",
+          modelConfig: getModelConfig(),
+          episodeId: useProjectStore.getState().currentEpisodeId,
+        }),
+      });
+      const data = await res.json() as {
+        ok?: boolean;
+        steps?: Array<{ name: string; status: string; detail?: string }>;
+        message?: string;
+        finalVideoUrl?: string | null;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "一键出片失败");
+      setOneClickResult({ steps: data.steps || [], message: data.message, finalVideoUrl: data.finalVideoUrl });
+      toast.success(data.message || "一键出片完成");
+      await fetchProject(project.id, useProjectStore.getState().currentEpisodeId!);
+      setSelectedVersionId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "一键出片失败");
+    } finally {
+      setOneClickRunning(false);
+    }
   }
 
   async function handleBatchGenerateFrames(overwrite = false) {
@@ -802,7 +844,36 @@ export default function EpisodeStoryboardPage() {
               )}
               {generating ? t("common.generating") : t("project.generateShots")}
             </Button>
+            <Button
+              onClick={handleOneClick}
+              disabled={anyGenerating || oneClickRunning}
+              variant="default"
+              size="sm"
+              className="gap-1.5 bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:opacity-90"
+            >
+              {oneClickRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Zap className="h-3.5 w-3.5" />
+              )}
+              {oneClickRunning ? "出片中…" : "一键出片（Mock 演示）"}
+            </Button>
           </div>
+          {oneClickResult && (
+            <div className="rounded-lg border border-[--border-subtle] bg-white p-3 text-xs space-y-1">
+              <div className="font-medium text-[--text-secondary]">一键出片结果</div>
+              {oneClickResult.steps.map((s) => (
+                <div key={s.name} className="flex items-center gap-2">
+                  <span className={s.status === "ok" ? "text-emerald-600" : s.status === "skipped" ? "text-amber-600" : "text-red-600"}>
+                    {s.status === "ok" ? "✓" : s.status === "skipped" ? "～" : "✗"}
+                  </span>
+                  <span className="font-medium text-[--text-primary]">{s.name}</span>
+                  <span className="text-[--text-muted]">{s.detail}</span>
+                </div>
+              ))}
+              {oneClickResult.message && <p className="text-[--text-muted]">{oneClickResult.message}</p>}
+            </div>
+          )}
 
           {/* Row 2: Frames */}
           <div className="flex items-center gap-2 flex-wrap">

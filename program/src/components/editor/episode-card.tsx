@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { MoreHorizontal, Pencil, Trash2, Film, Clock, Play, Check } from "lucide-react";
+import { MoreHorizontal, Pencil, Trash2, Film, Clock, Play, Check, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Episode } from "@/stores/episode-store";
 import { uploadUrl } from "@/lib/utils/upload-url";
@@ -14,6 +14,7 @@ interface EpisodeCardProps {
   onEdit: (episode: Episode) => void;
   onDelete: (episode: Episode) => void;
   onPlayVideo?: (episode: Episode) => void;
+  onOneClick?: (episode: Episode) => void;
   selectionMode?: boolean;
   selected?: boolean;
   selectable?: boolean;
@@ -21,7 +22,7 @@ interface EpisodeCardProps {
 }
 
 export function EpisodeCard({
-  episode, projectId, onEdit, onDelete, onPlayVideo,
+  episode, projectId, onEdit, onDelete, onPlayVideo, onOneClick,
   selectionMode, selected, selectable, onToggleSelect,
 }: EpisodeCardProps) {
   const locale = useLocale();
@@ -261,6 +262,20 @@ export function EpisodeCard({
       </Button>
       {menuOpen && (
         <div className="absolute right-0 top-full z-20 mt-1 min-w-[140px] rounded-xl border border-[--border-subtle] bg-white py-1 shadow-lg">
+          {onOneClick && (
+            <button
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[--text-secondary] transition-colors hover:bg-[--surface] hover:text-[--text-primary]"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuOpen(false);
+                onOneClick(episode);
+              }}
+            >
+              <Zap className="h-3.5 w-3.5 text-violet-500" />
+              一键出片
+            </button>
+          )}
           <button
             className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[--text-secondary] transition-colors hover:bg-[--surface] hover:text-[--text-primary]"
             onClick={(e) => {

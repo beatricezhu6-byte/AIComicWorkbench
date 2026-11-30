@@ -30,6 +30,7 @@ async function callAndValidateAgent(
 import { eq, asc, and, lt, gt, desc, or, isNull, inArray } from "drizzle-orm";
 import { getUserIdFromRequest } from "@/lib/get-user-id";
 import path from "path";
+import fs from "node:fs";
 import { id as genId } from "@/lib/id";
 import { enqueueTask } from "@/lib/task-queue";
 import type { TaskType } from "@/lib/task-queue";
@@ -148,6 +149,138 @@ interface ModelConfig {
   text?: ProviderConfig | null;
   image?: ProviderConfig | null;
   video?: ProviderConfig | null;
+}
+
+type ParsedShot = {
+  sequence: number;
+  sceneDescription: string;
+  startFrame: string;
+  endFrame: string;
+  motionScript: string;
+  videoScript?: string;
+  duration: number;
+  dialogues: Array<{ character: string; text: string }>;
+  cameraDirection?: string;
+  transitionIn?: string;
+  transitionOut?: string;
+  compositionGuide?: string;
+  focalPoint?: string;
+  depthOfField?: string;
+  soundDesign?: string;
+  musicCue?: string;
+  characters?: string[];
+  referenceImagePrompts?: string[];
+};
+
+/** Normalize every supported shot-split JSON shape (scene-grouped / wrapped / flat) to a flat shot list. */
+function flattenShotSplitResult(parsed: unknown): ParsedShot[] {
+  if (Array.isArray(parsed) && parsed.length > 0 && (parsed[0] as { shots?: unknown }).shots) {
+    // Scene-grouped format — flatten shots and inherit scene description
+    return (parsed as Array<{ sceneDescription?: string; shots?: ParsedShot[] }>).flatMap((scene) =>
+      (scene.shots || []).map((s) => ({
+        ...s,
+        sceneDescription: s.sceneDescription || scene.sceneDescription || "",
+      }))
+    );
+  }
+  if (Array.isArray(parsed)) return parsed as ParsedShot[];
+  const wrapped = parsed as { shots?: ParsedShot[] } | null;
+  return wrapped?.shots || [];
+}
+
+/** Create a storyboard version + shot rows for parsed shots. Shared by shot_split and the one-click pipeline. */
+async function persistShotSplit(
+  projectId: string,
+  episodeId: string | undefined,
+  allShots: ParsedShot[],
+  shotCharacters: Array<typeof characters.$inferSelect>
+): Promise<{ versionId: string; versionLabel: string; count: number }> {
+  const versionWhereClause = episodeId
+    ? and(eq(storyboardVersions.projectId, projectId), eq(storyboardVersions.episodeId, episodeId))
+    : eq(storyboardVersions.projectId, projectId);
+  const [maxVersionRow] = await db
+    .select({ maxNum: storyboardVersions.versionNum })
+    .from(storyboardVersions)
+    .where(versionWhereClause)
+    .orderBy(desc(storyboardVersions.versionNum))
+    .limit(1);
+  const nextVersionNum = (maxVersionRow?.maxNum ?? 0) + 1;
+  const today = new Date();
+  const dateStr = today.getUTCFullYear().toString() +
+    String(today.getUTCMonth() + 1).padStart(2, "0") +
+    String(today.getUTCDate()).padStart(2, "0");
+  const versionLabel = `${dateStr}-V${nextVersionNum}`;
+  const versionId = genId();
+  await db.insert(storyboardVersions).values({
+    id: versionId,
+    projectId,
+    label: versionLabel,
+    versionNum: nextVersionNum,
+    createdAt: new Date(),
+    episodeId: episodeId ?? null,
+  });
+
+  for (const shot of allShots) {
+    const shotId = genId();
+    await db.insert(shots).values({
+      id: shotId,
+      projectId,
+      versionId,
+      sequence: shot.sequence,
+      prompt: shot.sceneDescription,
+      motionScript: shot.motionScript,
+      videoScript: shot.videoScript ?? null,
+      cameraDirection: shot.cameraDirection || "static",
+      duration: shot.duration,
+      transitionIn: shot.transitionIn || "cut",
+      transitionOut: shot.transitionOut || "cut",
+      compositionGuide: shot.compositionGuide || "",
+      focalPoint: shot.focalPoint || "",
+      depthOfField: shot.depthOfField || "medium",
+      soundDesign: shot.soundDesign || "",
+      musicCue: shot.musicCue || "",
+      episodeId: episodeId ?? null,
+    });
+
+    for (let i = 0; i < (shot.dialogues || []).length; i++) {
+      const dialogue = shot.dialogues[i];
+      const matchedChar = shotCharacters.find((c) => c.name === dialogue.character);
+      if (matchedChar) {
+        await db.insert(dialogues).values({
+          id: genId(),
+          shotId,
+          characterId: matchedChar.id,
+          text: dialogue.text,
+          sequence: i,
+        });
+      }
+    }
+  }
+
+  return { versionId, versionLabel, count: allShots.length };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Extract @角色名 mentions (e.g. "@林晚") from shot text and resolve them to known character names. */
+function extractMentionedCharacterNames(
+  text: string,
+  candidates: Array<{ name: string }>
+): string[] {
+  return candidates
+    .filter((c) => new RegExp(`@${escapeRegExp(c.name)}`).test(text))
+    .map((c) => c.name);
+}
+
+/** Remove @ from mention markers so image models receive plain names. */
+function stripCharacterMentionMarks(text: string, names: string[]): string {
+  let result = text;
+  for (const name of names) {
+    result = result.replace(new RegExp(`@${escapeRegExp(name)}`, "g"), name);
+  }
+  return result;
 }
 
 async function findBoundAgent(projectId: string, category: AgentCategory) {
@@ -277,6 +410,10 @@ export async function POST(
 
   if (action === "video_assemble") {
     return handleVideoAssembleSync(projectId, payload, episodeId);
+  }
+
+  if (action === "one_click_pipeline") {
+    return handleOneClickPipeline(projectId, userId, modelConfig, episodeId);
   }
 
   if (action === "batch_ref_image_generate") {
@@ -1152,7 +1289,9 @@ async function handleShotSplitStream(
     if (epDur?.targetDuration && epDur.targetDuration > 0) targetDuration = epDur.targetDuration;
   }
 
-  const model = createLanguageModel(modelConfig.text);
+  const isMockTextProtocol = modelConfig.text.protocol === "mock";
+  const mockTextProvider = isMockTextProtocol ? resolveAIProvider(modelConfig) : null;
+  const model = isMockTextProtocol ? null : createLanguageModel(modelConfig.text);
   const videoMaxDuration = getModelMaxDuration(modelConfig?.video?.modelId);
   const shotSplitSlots = await resolveSlotContents("shot_split", { userId, projectId });
   const shotSplitDef = getPromptDefinition("shot_split")!;
@@ -1170,27 +1309,6 @@ async function handleShotSplitStream(
     const sceneCount = c.split("\n").filter((l) => sceneRe.test(l.trim())).length;
     console.log(`[ShotSplit] Chunk ${i + 1}: ${sceneCount} scenes, ${c.length} chars`);
   });
-
-  type ParsedShot = {
-    sequence: number;
-    sceneDescription: string;
-    startFrame: string;
-    endFrame: string;
-    motionScript: string;
-    videoScript?: string;
-    duration: number;
-    dialogues: Array<{ character: string; text: string }>;
-    cameraDirection?: string;
-    transitionIn?: string;
-    transitionOut?: string;
-    compositionGuide?: string;
-    focalPoint?: string;
-    depthOfField?: string;
-    soundDesign?: string;
-    musicCue?: string;
-    characters?: string[];
-    referenceImagePrompts?: string[];
-  };
 
   // Process chunks concurrently
   const chunkResults = await Promise.all(
@@ -1210,33 +1328,18 @@ async function handleShotSplitStream(
         prompt += `\n\n目标总时长：${targetDuration}秒（${Math.floor(targetDuration / 60)}分${targetDuration % 60}秒）。请确保所有镜头的时长之和接近此目标。\n`;
       }
       try {
-        const result = await generateText({
-          model,
-          system: systemPrompt,
-          prompt,
-          providerOptions: jsonMode,
-        });
-        const parsed = JSON.parse(extractJSON(result.text));
-        // Handle multiple formats:
-        // 1. Scene-grouped: [{ sceneTitle, shots: [...] }]
-        // 2. Flat with wrapper: { shots: [...] }
-        // 3. Flat array: [{ sequence, ... }]
-        let shotList: ParsedShot[];
-        if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].shots) {
-          // Scene-grouped format — flatten shots and inherit scene description
-          shotList = parsed.flatMap((scene: { sceneDescription?: string; shots?: ParsedShot[] }) =>
-            (scene.shots || []).map((s) => ({
-              ...s,
-              sceneDescription: s.sceneDescription || scene.sceneDescription || "",
-            }))
-          );
-        } else if (Array.isArray(parsed)) {
-          shotList = parsed;
-        } else {
-          shotList = parsed.shots || [];
-        }
+        const resultText = mockTextProvider
+          ? await mockTextProvider.generateText(prompt, { systemPrompt })
+          : (await generateText({
+              model: model!,
+              system: systemPrompt,
+              prompt,
+              providerOptions: jsonMode,
+            })).text;
+        const parsed = JSON.parse(extractJSON(resultText));
+        const shotList = flattenShotSplitResult(parsed);
         console.log(`[ShotSplit] Chunk ${idx + 1}/${sceneChunks.length}: ${shotList.length} shots, keys: ${shotList[0] ? Object.keys(shotList[0]).join(",") : "empty"}`);
-        return shotList as ParsedShot[];
+        return shotList;
       } catch (err) {
         console.error(`[ShotSplit] Chunk ${idx + 1} failed:`, err);
         return [] as ParsedShot[];
@@ -1252,76 +1355,9 @@ async function handleShotSplitStream(
     return NextResponse.json({ error: "Failed to generate shots" }, { status: 500 });
   }
 
-  // Create version record
-  const versionWhereClause = episodeId
-    ? and(eq(storyboardVersions.projectId, projectId), eq(storyboardVersions.episodeId, episodeId))
-    : eq(storyboardVersions.projectId, projectId);
-  const [maxVersionRow] = await db
-    .select({ maxNum: storyboardVersions.versionNum })
-    .from(storyboardVersions)
-    .where(versionWhereClause)
-    .orderBy(desc(storyboardVersions.versionNum))
-    .limit(1);
-  const nextVersionNum = (maxVersionRow?.maxNum ?? 0) + 1;
-  const today = new Date();
-  const dateStr = today.getUTCFullYear().toString() +
-    String(today.getUTCMonth() + 1).padStart(2, "0") +
-    String(today.getUTCDate()).padStart(2, "0");
-  const versionLabel = `${dateStr}-V${nextVersionNum}`;
-  const versionId = genId();
-  await db.insert(storyboardVersions).values({
-    id: versionId,
-    projectId,
-    label: versionLabel,
-    versionNum: nextVersionNum,
-    createdAt: new Date(),
-    episodeId: episodeId ?? null,
-  });
-
-  for (const shot of allShots) {
-    const shotId = genId();
-    await db.insert(shots).values({
-      id: shotId,
-      projectId,
-      versionId,
-      sequence: shot.sequence,
-      prompt: shot.sceneDescription,
-      motionScript: shot.motionScript,
-      videoScript: shot.videoScript ?? null,
-      cameraDirection: shot.cameraDirection || "static",
-      duration: shot.duration,
-      transitionIn: shot.transitionIn || "cut",
-      transitionOut: shot.transitionOut || "cut",
-      compositionGuide: shot.compositionGuide || "",
-      focalPoint: shot.focalPoint || "",
-      depthOfField: shot.depthOfField || "medium",
-      soundDesign: shot.soundDesign || "",
-      musicCue: shot.musicCue || "",
-      episodeId: episodeId ?? null,
-    });
-    // No automatic asset seeding — shot_assets rows are only created when
-    // the user explicitly clicks "生成首尾帧提示词" or "生成参考图提示词".
-    // Each generation button writes only its own asset type.
-
-    for (let i = 0; i < (shot.dialogues || []).length; i++) {
-      const dialogue = shot.dialogues[i];
-      const matchedChar = shotCharacters.find(
-        (c: typeof characters.$inferSelect) => c.name === dialogue.character
-      );
-      if (matchedChar) {
-        await db.insert(dialogues).values({
-          id: genId(),
-          shotId,
-          characterId: matchedChar.id,
-          text: dialogue.text,
-          sequence: i,
-        });
-      }
-    }
-  }
-
-  console.log(`[ShotSplit] Created ${allShots.length} shots from ${sceneChunks.length} chunks`);
-  return NextResponse.json({ shots: allShots.length });
+  const persisted = await persistShotSplit(projectId, episodeId, allShots, shotCharacters);
+  console.log(`[ShotSplit] Created ${persisted.count} shots from ${sceneChunks.length} chunks`);
+  return NextResponse.json({ shots: persisted.count });
 }
 
 /** Split screenplay text into chunks by SCENE markers, ~maxScenes per chunk.
@@ -1583,17 +1619,27 @@ async function handleBatchFrameGenerate(
           ...(ffAssetExisting?.characters ?? []),
           ...(lfAssetExisting?.characters ?? []),
         ]);
+        // @角色名 自动绑定：prompt 里写 @名字 会自动挂载该角色的参考图
+        const shotTextForMentions = [shot.prompt, shot.motionScript, shot.videoScript]
+          .filter(Boolean)
+          .join("\n");
+        const mentionedNames = extractMentionedCharacterNames(shotTextForMentions, charsWithImages);
+        for (const name of mentionedNames) shotCharNameSet.add(name);
+        const promptText = stripCharacterMentionMarks(shot.prompt || "", mentionedNames);
         const filteredChars = shotCharNameSet.size > 0
           ? charsWithImages.filter((c) => shotCharNameSet.has(c.name))
           : charsWithImages;
         const shotCharRefImages = filteredChars.map((c) => c.referenceImage!);
         const shotCharRefLabels = filteredChars.map((c) => c.name);
         const shotCharsForPersist = filteredChars.length > 0 ? filteredChars.map((c) => c.name) : undefined;
+        if (mentionedNames.length > 0) {
+          console.log(`[BatchFrameGenerate] shot ${shot.sequence} @mentions: ${mentionedNames.join(", ")} → refs: ${shotCharRefLabels.join(", ") || "none"}`);
+        }
 
         // Each shot is independent — generate its own first frame from prompt.
         const firstPrompt = buildFirstFramePrompt({
-          sceneDescription: shot.prompt || "",
-          startFrameDesc: shotLegacy?.startFrameDesc || shot.prompt || "",
+          sceneDescription: promptText,
+          startFrameDesc: shotLegacy?.startFrameDesc || promptText,
           characterDescriptions,
           slotContents: frameFirstSlots,
         });
@@ -1605,8 +1651,8 @@ async function handleBatchFrameGenerate(
         });
 
         const lastPrompt = buildLastFramePrompt({
-          sceneDescription: shot.prompt || "",
-          endFrameDesc: shotLegacy?.endFrameDesc || shot.prompt || "",
+          sceneDescription: promptText,
+          endFrameDesc: shotLegacy?.endFrameDesc || promptText,
           characterDescriptions,
           firstFramePath,
           slotContents: frameLastSlots,
@@ -1620,7 +1666,7 @@ async function handleBatchFrameGenerate(
 
         await db.update(shots).set({ status: "completed" }).where(eq(shots.id, shot.id));
 
-        if (ffAssetExisting) await patchAsset(ffAssetExisting.id, { fileUrl: firstFramePath, status: "completed" });
+        if (ffAssetExisting) await patchAsset(ffAssetExisting.id, { fileUrl: firstFramePath, status: "completed", characters: shotCharsForPersist ?? null });
         else
           await insertAssetVersion({
             shotId: shot.id,
@@ -1631,7 +1677,7 @@ async function handleBatchFrameGenerate(
             status: "completed",
             characters: shotCharsForPersist,
           });
-        if (lfAssetExisting) await patchAsset(lfAssetExisting.id, { fileUrl: lastFramePath, status: "completed" });
+        if (lfAssetExisting) await patchAsset(lfAssetExisting.id, { fileUrl: lastFramePath, status: "completed", characters: shotCharsForPersist ?? null });
         else
           await insertAssetVersion({
             shotId: shot.id,
@@ -1713,8 +1759,6 @@ async function handleSingleFrameGenerate(
   // "生成首尾帧提示词" step. Each shot is independent: no continuity chain.
   const ffAsset = await getActiveAsset(shotId, "first_frame", 0);
   const lfAsset = await getActiveAsset(shotId, "last_frame", 0);
-  const startFramePromptText = ffAsset?.prompt || shot.prompt || "";
-  const endFramePromptText = lfAsset?.prompt || shot.prompt || "";
 
   const versionedUploadDir = await getVersionedUploadDir(shot.versionId);
   const shotEpisodeId = episodeId || shot.episodeId;
@@ -1730,6 +1774,17 @@ async function handleSingleFrameGenerate(
     ...(ffAsset?.characters ?? []),
     ...(lfAsset?.characters ?? []),
   ]);
+  // @角色名 自动绑定：prompt 里写 @名字 会自动挂载该角色的参考图
+  const singleShotTextForMentions = [shot.prompt, shot.motionScript, shot.videoScript]
+    .filter(Boolean)
+    .join("\n");
+  const singleMentionedNames = extractMentionedCharacterNames(
+    singleShotTextForMentions,
+    projectCharacters.filter((c) => c.referenceImage),
+  );
+  for (const name of singleMentionedNames) shotCharNameSet.add(name);
+  const startFramePromptText = stripCharacterMentionMarks(ffAsset?.prompt || shot.prompt || "", singleMentionedNames);
+  const endFramePromptText = stripCharacterMentionMarks(lfAsset?.prompt || shot.prompt || "", singleMentionedNames);
   const filteredChars = shotCharNameSet.size > 0
     ? projectCharacters.filter((c) => c.referenceImage && shotCharNameSet.has(c.name))
     : projectCharacters.filter((c) => c.referenceImage);
@@ -1974,7 +2029,9 @@ async function handleBatchVideoGenerate(
           .where(eq(dialogues.shotId, shot.id))
           .orderBy(asc(dialogues.sequence));
 
-        const videoScript = shot.videoScript || shot.motionScript || shot.prompt || "";
+        const videoScriptRaw = shot.videoScript || shot.motionScript || shot.prompt || "";
+        const videoMentionedNames = extractMentionedCharacterNames(videoScriptRaw, batchCharacters);
+        const videoScript = stripCharacterMentionMarks(videoScriptRaw, videoMentionedNames);
         const videoContextForDialogue = videoScript;
         const onScreenDialogueChars = shotDialogues
           .map((d) => batchCharacters.find((c) => c.id === d.characterId)?.name ?? "Unknown")
@@ -2763,6 +2820,224 @@ async function handleVideoAssembleSync(projectId: string, payload?: Record<strin
     console.error("[VideoAssemble] Error:", err);
     return NextResponse.json({ status: "error", error: extractErrorMessage(err) }, { status: 500 });
   }
+}
+
+/** Mock 视频提供器在缺少 ffmpeg 时会写占位文件；识别并拒绝把它当成真实成片。 */
+function isPlayableVideoFile(filePath: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    fs.closeSync(fd);
+    if (bytesRead < 8) return false;
+    const head = buf.toString("ascii", 0, Math.min(bytesRead, 4));
+    return head !== "MOCK";
+  } catch {
+    return false;
+  }
+}
+
+// ─── One-click pipeline: script → shots → frames → video prompts → videos → assemble ───
+
+async function handleOneClickPipeline(
+  projectId: string,
+  userId: string,
+  modelConfig?: ModelConfig,
+  episodeId?: string
+) {
+  if (!episodeId) {
+    return NextResponse.json({ error: "one_click_pipeline requires an episodeId" }, { status: 400 });
+  }
+  if (!modelConfig?.text) {
+    return NextResponse.json({ error: "No text model configured" }, { status: 400 });
+  }
+
+  const [episode] = await db.select().from(episodes).where(eq(episodes.id, episodeId));
+  if (!episode) {
+    return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+  }
+
+  const steps: Array<{ name: string; status: "ok" | "skipped" | "error"; detail: string }> = [];
+  const isMockText = modelConfig.text.protocol === "mock";
+  const scriptText = (episode.script || episode.idea || "").trim();
+  if (!scriptText) {
+    return NextResponse.json(
+      { ok: false, error: "剧集没有剧本内容，请先导入剧本或生成剧本", steps },
+      { status: 400 },
+    );
+  }
+
+  // ── Step 1: shots from the episode script ──
+  const linkedCharIds = await db
+    .select({ characterId: episodeCharacters.characterId })
+    .from(episodeCharacters)
+    .where(eq(episodeCharacters.episodeId, episodeId));
+  const oneClickChars = linkedCharIds.length > 0
+    ? await db.select().from(characters).where(inArray(characters.id, linkedCharIds.map((r) => r.characterId)))
+    : [];
+
+  const characterDescriptions = oneClickChars.map((c) => `${c.name}: ${c.description}`).join("\n");
+  const characterVisualHints = oneClickChars
+    .filter((c) => c.visualHint)
+    .map((c) => ({ name: c.name, visualHint: c.visualHint! }));
+  const characterPerformanceStyles = oneClickChars
+    .filter((c) => c.performanceStyle)
+    .map((c) => ({ name: c.name, performanceStyle: c.performanceStyle! }));
+
+  const oneClickRelations = await db
+    .select()
+    .from(characterRelations)
+    .where(eq(characterRelations.projectId, projectId));
+  let relationsText = "";
+  if (oneClickRelations.length > 0) {
+    relationsText = "\n\n## 角色关系（必须用于决定站位、眼神、肢体对抗、画面张力）\n";
+    for (const rel of oneClickRelations) {
+      const a = oneClickChars.find((c) => c.id === rel.characterAId);
+      const b = oneClickChars.find((c) => c.id === rel.characterBId);
+      if (a && b) {
+        relationsText += `- ${a.name} ↔ ${b.name}：${rel.relationType}${rel.description ? `（${rel.description}）` : ""}\n`;
+      }
+    }
+  }
+
+  const [ocProj] = await db
+    .select({ worldSetting: projects.worldSetting, targetDuration: projects.targetDuration })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  const [ocEp] = await db
+    .select({ targetDuration: episodes.targetDuration })
+    .from(episodes)
+    .where(eq(episodes.id, episodeId));
+  const ocTargetDuration =
+    ((ocEp?.targetDuration && ocEp.targetDuration > 0) ? ocEp.targetDuration : ocProj?.targetDuration) || 0;
+
+  const videoMaxDuration = getModelMaxDuration(modelConfig?.video?.modelId);
+  const ocSlots = await resolveSlotContents("shot_split", { userId, projectId });
+  const ocDef = getPromptDefinition("shot_split")!;
+  const ocSystemPrompt = ocDef.buildFullPrompt(ocSlots, { maxDuration: videoMaxDuration });
+  const ocSceneChunks = splitScriptByScenes(scriptText, 8);
+
+  const ocMockProvider = isMockText ? resolveAIProvider(modelConfig) : null;
+  const ocModel = isMockText ? null : createLanguageModel(modelConfig.text);
+
+  const ocChunkResults = await Promise.all(
+    ocSceneChunks.map(async (chunk) => {
+      let prompt = buildShotSplitPrompt(
+        chunk,
+        characterDescriptions,
+        characterVisualHints,
+        undefined,
+        characterPerformanceStyles.length > 0 ? characterPerformanceStyles : undefined,
+      );
+      if (relationsText) prompt += relationsText;
+      if (ocProj?.worldSetting) {
+        prompt = `【世界观设定】\n${ocProj.worldSetting}\n\n所有镜头必须与此世界观设定保持一致。\n\n` + prompt;
+      }
+      if (ocTargetDuration > 0) {
+        prompt += `\n\n目标总时长：${ocTargetDuration}秒（${Math.floor(ocTargetDuration / 60)}分${ocTargetDuration % 60}秒）。请确保所有镜头的时长之和接近此目标。\n`;
+      }
+      try {
+        const resultText = ocMockProvider
+          ? await ocMockProvider.generateText(prompt, { systemPrompt: ocSystemPrompt })
+          : (await generateText({
+              model: ocModel!,
+              system: ocSystemPrompt,
+              prompt,
+              providerOptions: { openai: { response_format: { type: "json_object" } } },
+            })).text;
+        return flattenShotSplitResult(JSON.parse(extractJSON(resultText)));
+      } catch (err) {
+        console.error(`[OneClick] Shot split chunk failed:`, err);
+        return [] as ParsedShot[];
+      }
+    })
+  );
+
+  const ocShots = ocChunkResults.flat();
+  ocShots.forEach((s, i) => { s.sequence = i + 1; });
+  if (ocShots.length === 0) {
+    steps.push({ name: "分镜", status: "error", detail: "未能生成分镜（模型返回为空）" });
+    return NextResponse.json({ ok: false, error: "未能生成分镜", steps }, { status: 422 });
+  }
+  const persisted = await persistShotSplit(projectId, episodeId, ocShots, oneClickChars);
+  steps.push({ name: "分镜", status: "ok", detail: `${persisted.count} 个镜头（版本 ${persisted.versionLabel}）` });
+
+  // ── Step 2: character reference images (turnarounds) — needed for @角色名 绑定与一致性 ──
+  const ciResp = await handleBatchCharacterImage(projectId, modelConfig, episodeId);
+  const ciData = await ciResp.json() as { results?: Array<{ status: string }>; message?: string };
+  if (ciResp.ok && ciData.results && ciData.results.length > 0) {
+    const okImages = ciData.results.filter((r) => r.status === "ok").length;
+    steps.push({ name: "角色参考图", status: okImages > 0 ? "ok" : "error", detail: `${okImages}/${ciData.results.length} 个角色` });
+  } else {
+    steps.push({ name: "角色参考图", status: "skipped", detail: ciData.message || "已存在或无角色" });
+  }
+
+  // ── Step 3: first/last frames ──
+  const frameResp = await handleBatchFrameGenerate(
+    projectId, userId, { ratio: "16:9", overwrite: false }, modelConfig, episodeId,
+  );
+  const frameData = await frameResp.json() as { results?: Array<{ status: string }>; message?: string };
+  if (frameResp.ok && frameData.results && frameData.results.length > 0) {
+    const okFrames = frameData.results.filter((r) => r.status === "ok").length;
+    steps.push({ name: "首尾帧", status: okFrames > 0 ? "ok" : "error", detail: `${okFrames}/${frameData.results.length} 个镜头出帧` });
+  } else {
+    steps.push({ name: "首尾帧", status: "error", detail: frameData.message || "出帧失败" });
+  }
+
+  // ── Step 3: video prompts ──
+  const vpResp = await handleBatchVideoPrompt(projectId, userId, {}, modelConfig, episodeId);
+  const vpData = await vpResp.json() as { results?: Array<{ status: string }> };
+  if (vpResp.ok) {
+    steps.push({ name: "视频提示词", status: "ok", detail: `${(vpData.results ?? []).length} 个镜头` });
+  } else {
+    steps.push({ name: "视频提示词", status: "error", detail: "生成失败" });
+  }
+
+  // ── Step 4: videos ──
+  const vgResp = await handleBatchVideoGenerate(
+    projectId, userId, { ratio: "16:9", overwrite: false }, modelConfig, episodeId,
+  );
+  const vgData = await vgResp.json() as { results?: Array<{ status: string }>; message?: string };
+  if (vgResp.ok && vgData.results && vgData.results.length > 0) {
+    const okVideos = vgData.results.filter((r) => r.status === "ok").length;
+    steps.push({ name: "视频", status: okVideos > 0 ? "ok" : "error", detail: `${okVideos}/${vgData.results.length} 个片段${isMockText ? "（Mock 演示素材）" : ""}` });
+  } else {
+    steps.push({ name: "视频", status: "error", detail: vgData.message || "视频生成失败" });
+  }
+
+  // ── Step 5: assemble (ffmpeg may be unavailable — degrade gracefully) ──
+  let finalVideoUrl: string | null = null;
+  try {
+    const asResp = await handleVideoAssembleSync(projectId, {}, episodeId);
+    const asData = await asResp.json() as { outputPath?: string; error?: string };
+    const assembledPath = asData.outputPath;
+    if (asResp.ok && assembledPath && isPlayableVideoFile(path.resolve(process.cwd(), assembledPath))) {
+      finalVideoUrl = assembledPath;
+      steps.push({ name: "合成", status: "ok", detail: assembledPath });
+    } else if (asResp.ok && assembledPath) {
+      steps.push({ name: "合成", status: "skipped", detail: "已生成占位文件（Mock 素材，未安装 ffmpeg 无法合成真实成片）" });
+      // 避免把占位文件当成交付成片：清空剧集上的成片地址并回退状态
+      const existingFinal = episode.finalVideoUrl;
+      if (existingFinal && !isPlayableVideoFile(path.resolve(process.cwd(), existingFinal))) {
+        await db.update(episodes).set({ finalVideoUrl: null, status: "draft" }).where(eq(episodes.id, episodeId));
+      }
+    } else {
+      steps.push({ name: "合成", status: "skipped", detail: asData.error || "无可用片段" });
+    }
+  } catch (err) {
+    steps.push({ name: "合成", status: "skipped", detail: `ffmpeg 不可用或合成失败：${extractErrorMessage(err)}` });
+  }
+
+  const allOk = steps.every((s) => s.status === "ok");
+  return NextResponse.json({
+    ok: allOk,
+    steps,
+    finalVideoUrl,
+    mock: isMockText,
+    message: allOk
+      ? "一键出片完成"
+      : "部分环节未完成，详情见 steps（Mock 模式下视频为占位素材，安装 ffmpeg 后可合成成片）",
+  });
 }
 
 // ─── Generate Video Prompt (single) ──────────────────────────────────────────

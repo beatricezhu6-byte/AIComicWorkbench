@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Coins, Download, FileUp, Loader2, MessageSquarePlus, Play, RefreshCw } from "lucide-react";
@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-fetch";
 import { formatCredits } from "@/lib/billing/credits";
+import { useModelStore } from "@/stores/model-store";
 
 type CustomerProject = {
   project: { id: string; title: string; status: string; finalVideoUrl: string | null };
@@ -59,6 +60,14 @@ export default function ClientProjectPage({ params }: { params: Promise<{ id: st
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [episodes, setEpisodes] = useState<Array<{ id: string; title: string }>>([]);
+  const [oneClicking, setOneClicking] = useState(false);
+  const [oneClickResult, setOneClickResult] = useState<{
+    steps: Array<{ name: string; status: string; detail?: string }>;
+    message?: string;
+    finalVideoUrl?: string | null;
+  } | null>(null);
+  const getModelConfig = useModelStore((s) => s.getModelConfig);
 
   const loadProject = useCallback(async () => {
     setLoading(true);
@@ -76,6 +85,31 @@ export default function ClientProjectPage({ params }: { params: Promise<{ id: st
   useEffect(() => {
     loadProject();
   }, [loadProject]);
+
+  useEffect(() => {
+    apiFetch(`/api/projects/${projectId}/episodes`)
+      .then((response) => response.json())
+      .then((list: unknown) => setEpisodes(Array.isArray(list) ? (list as Array<{ id: string; title: string }>) : []))
+      .catch(() => setEpisodes([]));
+  }, [projectId]);
+
+  // 导入完成后自动触发一键出片（仅 Mock 模式；真实模型需手动点击，避免误扣费用）
+  const autoRunRef = useRef(false);
+  useEffect(() => {
+    if (autoRunRef.current || oneClicking || !episodes.length) return;
+    let pending: string | null = null;
+    try {
+      pending = sessionStorage.getItem("aicomic:oneClickPending");
+    } catch {}
+    if (pending !== projectId) return;
+    autoRunRef.current = true;
+    try {
+      sessionStorage.removeItem("aicomic:oneClickPending");
+    } catch {}
+    if (getModelConfig().text?.protocol === "mock") {
+      void runOneClick();
+    }
+  }, [episodes, oneClicking, projectId, getModelConfig]);
 
   async function startProduction() {
     setStarting(true);
@@ -125,6 +159,45 @@ export default function ClientProjectPage({ params }: { params: Promise<{ id: st
       await loadProject();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // One-click mock pipeline on the first episode: script → shots → frames → videos → assemble
+  async function runOneClick() {
+    if (!episodes.length || oneClicking) return;
+    setOneClicking(true);
+    setOneClickResult(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await apiFetch(`/api/projects/${projectId}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "one_click_pipeline",
+          modelConfig: getModelConfig(),
+          episodeId: episodes[0].id,
+        }),
+      });
+      const result = await response.json() as {
+        ok?: boolean;
+        steps?: Array<{ name: string; status: string; detail?: string }>;
+        message?: string;
+        finalVideoUrl?: string | null;
+        error?: string;
+      };
+      if (!response.ok) throw new Error(result.error || "一键出片失败");
+      setOneClickResult({
+        steps: result.steps || [],
+        message: result.message,
+        finalVideoUrl: result.finalVideoUrl,
+      });
+      setNotice(result.message || "一键出片完成");
+      await loadProject();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOneClicking(false);
     }
   }
 
@@ -212,6 +285,46 @@ export default function ClientProjectPage({ params }: { params: Promise<{ id: st
               <div className="rounded-lg border border-[--border-subtle] bg-white p-4">
                 <p className="text-xs text-[--text-muted]">可交付分集</p>
                 <p className="mt-2 text-2xl font-bold">{data.status.deliverableEpisodes}/{data.status.totalEpisodes}</p>
+              </div>
+            </section>
+
+            <section className="rounded-lg border border-primary/40 bg-primary/5 p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-primary">Mock 演示</p>
+                  <h2 className="mt-1 text-lg font-bold text-[--text-primary]">一键出片</h2>
+                  <p className="mt-1 text-sm text-[--text-secondary]">
+                    自动完成：智能分镜 → 首尾帧 → 视频提示词 → 生成视频 → 合成成片
+                  </p>
+                  {oneClickResult && (
+                    <div className="mt-3 space-y-1 text-xs">
+                      {oneClickResult.steps.map((s) => (
+                        <div key={s.name} className="flex items-center gap-2">
+                          <span className={s.status === "ok" ? "text-emerald-600" : s.status === "skipped" ? "text-amber-600" : "text-red-600"}>
+                            {s.status === "ok" ? "✓" : s.status === "skipped" ? "～" : "✗"}
+                          </span>
+                          <span className="font-medium text-[--text-secondary]">{s.name}</span>
+                          <span className="text-[--text-muted]">{s.detail}</span>
+                        </div>
+                      ))}
+                      {oneClickResult.message && <p className="text-[--text-muted]">{oneClickResult.message}</p>}
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-col items-start gap-2">
+                  <Button onClick={runOneClick} disabled={oneClicking || episodes.length === 0} className="gap-1.5">
+                    {oneClicking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                    {oneClicking ? "出片中…" : "一键出片"}
+                  </Button>
+                  {episodes.length === 0 && (
+                    <p className="text-xs text-[--text-muted]">需要先导入剧本生成分集</p>
+                  )}
+                  {oneClickResult?.finalVideoUrl && (
+                    <Link href={`/${locale}/project/${projectId}/episodes/${episodes[0].id}/preview`}>
+                      <Button variant="outline" size="sm">查看成片</Button>
+                    </Link>
+                  )}
+                </div>
               </div>
             </section>
 

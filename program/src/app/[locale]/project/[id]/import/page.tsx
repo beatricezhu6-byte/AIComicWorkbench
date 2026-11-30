@@ -376,6 +376,10 @@ export default function ImportPage({
       addLog(4, "done", `导入完成！创建了 ${data.characterCount} 个角色和 ${data.episodes.length} 集`);
       setStepStatus((prev) => ({ ...prev, 4: "done" }));
       toast.success(t("complete"));
+      // 标记：进入项目概览后自动触发"一键出片"（仅 Mock 模式生效，避免误扣真实模型费用）
+      try {
+        sessionStorage.setItem("aicomic:oneClickPending", projectId);
+      } catch {}
       setTimeout(() => {
         router.push(`/${locale}/project/${projectId}/client`);
       }, 1500);

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EpisodeCard } from "@/components/editor/episode-card";
 import { EpisodeDialog } from "@/components/editor/episode-dialog";
 import { useEpisodeStore, type Episode } from "@/stores/episode-store";
+import { useModelStore } from "@/stores/model-store";
 import { apiFetch } from "@/lib/api-fetch";
 import Link from "next/link";
 
@@ -75,6 +76,38 @@ export default function EpisodesPage({
   const handlePlayVideo = useCallback((episode: Episode) => {
     setPlayingEpisode(episode);
   }, []);
+
+  const [oneClickEpisodeId, setOneClickEpisodeId] = useState<string | null>(null);
+
+  async function handleOneClick(episode: Episode) {
+    if (oneClickEpisodeId) return;
+    setOneClickEpisodeId(episode.id);
+    try {
+      const res = await apiFetch(`/api/projects/${projectId}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "one_click_pipeline",
+          modelConfig: useModelStore.getState().getModelConfig(),
+          episodeId: episode.id,
+        }),
+      });
+      const data = await res.json() as {
+        ok?: boolean;
+        message?: string;
+        steps?: Array<{ name: string; status: string; detail?: string }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "一键出片失败");
+      const okCount = (data.steps ?? []).filter((s) => s.status === "ok").length;
+      toast.success(data.message || `一键出片完成（${okCount} 个环节成功）`);
+      await fetchEpisodes(projectId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "一键出片失败");
+    } finally {
+      setOneClickEpisodeId(null);
+    }
+  }
 
   function toggleSelect(episode: Episode) {
     setSelectedIds((prev) => {
@@ -218,6 +251,7 @@ export default function EpisodesPage({
               onEdit={(ep) => setEditingEpisode(ep)}
               onDelete={handleDelete}
               onPlayVideo={handlePlayVideo}
+              onOneClick={handleOneClick}
               selectionMode={selectionMode}
               selected={selectedIds.has(episode.id)}
               selectable={!!episode.finalVideoUrl}
