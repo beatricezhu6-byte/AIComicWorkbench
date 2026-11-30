@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI漫剧工作台生产工作流汇报</title>
+    <style>
+      :root {
+        --ink: #171717;
+        --muted: #62666f;
+        --line: #e8e3dc;
+        --paper: #fffdf9;
+        --soft: #f7f2ec;
+        --soft-2: #fff4ef;
+        --brand: #f0523d;
+        --brand-dark: #b83022;
+        --green: #16825d;
+        --blue: #3267b5;
+        --gold: #a56b00;
+        --purple: #6b4bb8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: #f3f0eb;
+        color: var(--ink);
+        font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+        line-height: 1.65;
+      }
+
+      .page {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 44px 28px 72px;
+      }
+
+      .hero,
+      section {
+        border: 1px solid var(--line);
+        background: var(--paper);
+        border-radius: 16px;
+      }
+
+      .hero {
+        background: linear-gradient(135deg, #fffaf3 0%, #ffffff 52%, #fff1ed 100%);
+        padding: 44px;
+      }
+
+      section {
+        margin-top: 26px;
+        padding: 28px;
+      }
+
+      .eyebrow {
+        margin: 0 0 12px;
+        color: var(--brand-dark);
+        font-size: 14px;
+        font-weight: 800;
+      }
+
+      h1 {
+        margin: 0;
+        max-width: 900px;
+        font-size: 43px;
+        line-height: 1.16;
+        letter-spacing: 0;
+      }
+
+      h2 {
+        margin: 0 0 18px;
+        font-size: 25px;
+      }
+
+      h3 {
+        margin: 0 0 8px;
+        font-size: 17px;
+      }
+
+      p {
+        margin: 0;
+      }
+
+      .lead {
+        max-width: 880px;
+        margin-top: 18px;
+        color: var(--muted);
+        font-size: 17px;
+      }
+
+      .section-lead {
+        max-width: 900px;
+        margin: -8px 0 20px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 28px;
+      }
+
+      .badge {
+        border: 1px solid rgba(240, 82, 61, 0.24);
+        background: rgba(240, 82, 61, 0.08);
+        color: var(--brand-dark);
+        padding: 8px 12px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 800;
+      }
+
+      .grid {
+        display: grid;
+        gap: 16px;
+      }
+
+      .cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .cols-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .card {
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 12px;
+        padding: 18px;
+      }
+
+      .card.accent {
+        border-color: rgba(240, 82, 61, 0.25);
+        background: var(--soft-2);
+      }
+
+      .card p,
+      li,
+      td {
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .metric {
+        display: block;
+        color: var(--brand-dark);
+        font-size: 25px;
+        font-weight: 900;
+        line-height: 1.2;
+        margin-bottom: 6px;
+      }
+
+      .flow {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .step {
+        min-height: 132px;
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 12px;
+        padding: 14px;
+      }
+
+      .step strong {
+        display: block;
+        color: var(--brand-dark);
+        margin-bottom: 6px;
+      }
+
+      .step span {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .lane {
+        display: grid;
+        grid-template-columns: 170px 1fr;
+        gap: 14px;
+        align-items: start;
+        padding: 14px 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .lane:first-child {
+        border-top: 0;
+      }
+
+      .lane-title {
+        font-weight: 900;
+      }
+
+      .tag {
+        display: inline-block;
+        margin: 0 6px 8px 0;
+        border-radius: 8px;
+        background: var(--soft);
+        padding: 5px 9px;
+        color: #4c4c4c;
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        overflow: hidden;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+      }
+
+      th,
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 12px 14px;
+        text-align: left;
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--soft);
+        color: var(--ink);
+        font-size: 14px;
+      }
+
+      td {
+        background: #fff;
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .status {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 12px;
+        font-weight: 900;
+        white-space: nowrap;
+      }
+
+      .done {
+        background: rgba(22, 130, 93, 0.1);
+        color: var(--green);
+      }
+
+      .next {
+        background: rgba(50, 103, 181, 0.1);
+        color: var(--blue);
+      }
+
+      .money {
+        background: rgba(165, 107, 0, 0.1);
+        color: var(--gold);
+      }
+
+      .risk {
+        background: rgba(107, 75, 184, 0.1);
+        color: var(--purple);
+      }
+
+      ul {
+        margin: 0;
+        padding-left: 20px;
+      }
+
+      .quote {
+        border-left: 4px solid var(--brand);
+        background: #fff;
+        padding: 16px 18px;
+        color: #333;
+        font-size: 15px;
+      }
+
+      .timeline {
+        display: grid;
+        gap: 12px;
+      }
+
+      .timeline-item {
+        display: grid;
+        grid-template-columns: 130px 1fr;
+        gap: 14px;
+        padding: 14px;
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 12px;
+      }
+
+      .time {
+        color: var(--brand-dark);
+        font-weight: 900;
+      }
+
+      .footer {
+        margin-top: 24px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      @media print {
+        body {
+          background: #fff;
+        }
+
+        .page {
+          max-width: none;
+          padding: 20px;
+        }
+
+        .hero,
+        section {
+          break-inside: avoid;
+        }
+      }
+
+      @media (max-width: 900px) {
+        .page {
+          padding: 24px 14px 48px;
+        }
+
+        .hero {
+          padding: 28px;
+        }
+
+        h1 {
+          font-size: 30px;
+        }
+
+        .cols-2,
+        .cols-3,
+        .cols-4,
+        .flow {
+          grid-template-columns: 1fr;
+        }
+
+        .lane,
+        .timeline-item {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <p class="eyebrow">AI漫剧工作台 · 生产工作流与商业化汇报 · 2026-08-21</p>
+        <h1>用一条可控生产线，把剧本变成 AI 漫剧成片</h1>
+        <p class="lead">
+          这套系统的重点不是“点一下生成视频”，而是把剧本解析、角色资产、分镜、首尾帧、视频、配音、字幕、合片、质检、交付做成一条可追踪、可返工、可算账的生产工作流。
+          客户端只看积分、项目进度和成片；管理员端看真实成本、利润、失败原因和质量记录。
+        </p>
+        <div class="badges">
+          <span class="badge">重点：生产工作流</span>
+          <span class="badge">客户只看积分</span>
+          <span class="badge">管理员看成本和毛利</span>
+          <span class="badge">Mock 模式零成本验证</span>
+          <span class="badge">未来接真实模型</span>
+        </div>
+      </header>
+
+      <section>
+        <h2>一、产品定位与商业机会</h2>
+        <p class="section-lead">
+          目标客户不是来买一个复杂工具，而是来买“剧本变成视频结果”。我们把碎片化 AI 能力包装成客户能理解的订单、积分、进度和交付，把内部真实成本藏在管理员后台。
+        </p>
+        <div class="grid cols-4">
+          <div class="card accent">
+            <span class="metric">卖给谁</span>
+            <p>小说号、短剧团队、漫画工作室、MCN、个人IP创作者。</p>
+          </div>
+          <div class="card accent">
+            <span class="metric">解决什么</span>
+            <p>有剧本和创意，但缺稳定的角色、分镜、视频和配音生产能力。</p>
+          </div>
+          <div class="card accent">
+            <span class="metric">怎么收费</span>
+            <p>体验包获客，标准包成交，定制包提高客单价。</p>
+          </div>
+          <div class="card accent">
+            <span class="metric">利润控制</span>
+            <p>前台用积分，后台算真实模型成本、失败成本和毛利。</p>
+          </div>
+        </div>
+        <table style="margin-top: 16px">
+          <thead>
+            <tr>
+              <th>客户类型</th>
+              <th>付费理由</th>
+              <th>适合产品</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>小说号 / 推文号</td>
+              <td>快速把爆款片段做成视频样片，用于账号测试。</td>
+              <td>体验套餐、按条计费、月度积分包。</td>
+            </tr>
+            <tr>
+              <td>短剧团队 / IP 项目方</td>
+              <td>在正式拍摄或立项前，低成本验证剧情、角色和节奏。</td>
+              <td>按集报价、按分钟报价、项目包。</td>
+            </tr>
+            <tr>
+              <td>漫画工作室 / MCN</td>
+              <td>需要角色一致、批量生产、资产复用和稳定交付。</td>
+              <td>定制版、团队版、长期服务包。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>二、完整生产工作流</h2>
+        <p class="section-lead">
+          这是整套产品最核心的部分。客户看到的是“创建项目、等待制作、下载成片”，后台实际跑的是一条多阶段生产线，每一环都能记录、质检、失败重试或转人工复核。
+        </p>
+        <div class="flow">
+          <div class="step"><strong>1. 创建项目</strong><span>客户选择套餐、填写名称、粘贴剧本或稍后上传。系统生成订单和初始工作流。</span></div>
+          <div class="step"><strong>2. 剧本导入</strong><span>支持 TXT、DOCX、PDF，解析正文、章节、对白和基础结构。</span></div>
+          <div class="step"><strong>3. 剧本 QA</strong><span>检查字数、格式、剧情连续性、缺失信息和是否适合自动生产。</span></div>
+          <div class="step"><strong>4. 角色提取</strong><span>提取主角、配角、关系、外貌、服装、性格、出现次数和角色标签。</span></div>
+          <div class="step"><strong>5. 资产建档</strong><span>建立角色 Bible、场景库、服装库、参考图和项目风格设定。</span></div>
+          <div class="step"><strong>6. 资产 QA</strong><span>检查角色重复、设定矛盾、服装缺失、场景缺失和参考图完整度。</span></div>
+          <div class="step"><strong>7. 自动分集</strong><span>按剧情节奏拆成集数和段落，控制每集时长和爽点位置。</span></div>
+          <div class="step"><strong>8. 分镜生产</strong><span>拆成镜头、景别、动作、台词、构图、运镜、情绪和镜头时长。</span></div>
+          <div class="step"><strong>9. 分镜 QA</strong><span>检查镜头过长、台词缺失、角色错位、动作不可拍和节奏问题。</span></div>
+          <div class="step"><strong>10. 首尾帧生成</strong><span>为每个镜头生成首帧和尾帧，锁定角色、服装、场景和画面风格。</span></div>
+          <div class="step"><strong>11. 画面 QA</strong><span>检查脸崩、手崩、主体缺失、角色不一致、画面模糊和构图偏差。</span></div>
+          <div class="step"><strong>12. 视频生成</strong><span>Mock 模式生成本地测试视频；未来接入 Seedance、Wan 等真实视频模型。</span></div>
+          <div class="step"><strong>13. 视频 QA</strong><span>先用 FFmpeg 抽帧，再检查连续性、清晰度、人物一致性和异常画面。</span></div>
+          <div class="step"><strong>14. 音频制作</strong><span>生成对白配音、字幕、BGM 和音效轨道，并检查音画时长匹配。</span></div>
+          <div class="step"><strong>15. 合片交付</strong><span>统一分辨率、帧率、音轨和字幕，输出成片，更新客户下载入口。</span></div>
+        </div>
+      </section>
+
+      <section>
+        <h2>三、生产状态机</h2>
+        <p class="section-lead">
+          状态机是工作流能商业化的关键。真实模型接入后，每次失败都可能花钱，所以必须知道卡在哪一步、为什么失败、是否重试、是否需要人工复核。
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>阶段</th>
+              <th>做什么</th>
+              <th>状态</th>
+              <th>商业价值</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>SCRIPT / SCRIPT_QA</td>
+              <td>剧本导入、解析、检查。</td>
+              <td>PENDING / RUNNING / PASSED / FAILED / NEEDS_REVIEW</td>
+              <td>提前拦截问题剧本，避免后面无效消耗。</td>
+            </tr>
+            <tr>
+              <td>ASSETS / ASSET_QA</td>
+              <td>角色、场景、服装、参考图建档。</td>
+              <td>PENDING / RUNNING / PASSED / FAILED / RETRYING</td>
+              <td>角色越稳定，后面返工越少。</td>
+            </tr>
+            <tr>
+              <td>STORYBOARD / STORYBOARD_QA</td>
+              <td>镜头拆分、动作、台词、构图。</td>
+              <td>PENDING / RUNNING / PASSED / FAILED / NEEDS_REVIEW</td>
+              <td>分镜质量决定视频质量和客户满意度。</td>
+            </tr>
+            <tr>
+              <td>FRAME / FRAME_QA</td>
+              <td>首尾帧生成和画面检查。</td>
+              <td>PENDING / RUNNING / PASSED / FAILED / RETRYING</td>
+              <td>把问题挡在视频生成前，减少最贵环节浪费。</td>
+            </tr>
+            <tr>
+              <td>VIDEO / VIDEO_QA</td>
+              <td>视频生成、抽帧、连续性检查。</td>
+              <td>PENDING / RUNNING / PASSED / FAILED / NEEDS_REVIEW</td>
+              <td>控制真实模型成本，避免失败视频直接交付。</td>
+            </tr>
+            <tr>
+              <td>VOICE / AUDIO_QA / ASSEMBLE / FINAL_QA / DONE</td>
+              <td>配音、字幕、BGM、合片、最终交付。</td>
+              <td>PENDING / RUNNING / PASSED / FAILED / DONE</td>
+              <td>把交付变成标准化成品，而不是临时人工拼接。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>四、客户前台与管理员后台</h2>
+        <div class="lane">
+          <div class="lane-title">客户前台</div>
+          <div>
+            <span class="tag">创建项目</span>
+            <span class="tag">上传剧本</span>
+            <span class="tag">查看进度</span>
+            <span class="tag">查看积分</span>
+            <span class="tag">下载成片</span>
+            <p>客户不看真实模型价格、不看毛利、不看财务后台，也不需要自己配置 API。客户只理解项目、积分、进度和结果。</p>
+          </div>
+        </div>
+        <div class="lane">
+          <div class="lane-title">管理员后台</div>
+          <div>
+            <span class="tag">订单成本</span>
+            <span class="tag">真实消耗</span>
+            <span class="tag">毛利估算</span>
+            <span class="tag">异常扣费</span>
+            <span class="tag">失败原因</span>
+            <span class="tag">质检记录</span>
+            <p>管理员后台用于经营管理：知道每个订单有没有赚钱，哪个环节失败最多，哪些客户或剧本容易造成返工。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>五、当前已完成能力</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>模块</th>
+              <th>状态</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>零成本 Mock 模式</td>
+              <td><span class="status done">已完成</span></td>
+              <td>文本、图片、视频、配音都可离线验证，不调用真实付费 API。</td>
+            </tr>
+            <tr>
+              <td>工作流状态机</td>
+              <td><span class="status done">已完成</span></td>
+              <td>覆盖剧本、资产、分镜、画面、视频、音频、合片、最终质检等阶段。</td>
+            </tr>
+            <tr>
+              <td>QA 安全逻辑</td>
+              <td><span class="status done">已完成</span></td>
+              <td>异常时不再默认通过，避免失败内容被误判为 100 分。</td>
+            </tr>
+            <tr>
+              <td>视频抽帧 QA</td>
+              <td><span class="status done">已完成</span></td>
+              <td>视频先用 FFmpeg 抽帧，再进入视觉检查，Mock 模式可完全离线。</td>
+            </tr>
+            <tr>
+              <td>积分与财务隔离</td>
+              <td><span class="status done">已完成</span></td>
+              <td>客户看积分，管理员看成本、扣费、收入和利润。</td>
+            </tr>
+            <tr>
+              <td>桌面工作台</td>
+              <td><span class="status done">已完成</span></td>
+              <td>已放到桌面 AIComicWorkbench，可一键启动完整前后端。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>六、积分、成本和利润逻辑</h2>
+        <p class="section-lead">
+          前台用积分，是为了让客户不要直接对比模型价格；后台看真实成本，是为了老板能控制利润。这个隔离很重要。
+        </p>
+        <div class="grid cols-3">
+          <div class="card">
+            <h3>客户侧</h3>
+            <p>客户购买积分包，用积分创建项目和消耗制作额度。页面不展示真实模型花费。</p>
+          </div>
+          <div class="card">
+            <h3>管理员侧</h3>
+            <p>管理员看到真实成本：文本、图片、视频、配音、存储、失败重试和返工。</p>
+          </div>
+          <div class="card">
+            <h3>经营侧</h3>
+            <p>把不确定的模型成本包装进套餐，设置返工预留和利润保护，避免做一单亏一单。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>七、商业模式建议</h2>
+        <div class="grid cols-3">
+          <div class="card">
+            <h3>体验版</h3>
+            <p>低积分门槛，输出短样片，适合获客。目标是让用户感受到“能把剧本变成视频”。</p>
+          </div>
+          <div class="card accent">
+            <h3>标准版</h3>
+            <p>按集或按分钟收费，包含角色设定、分镜、视频、字幕和基础返工。适合主要营收。</p>
+          </div>
+          <div class="card">
+            <h3>定制版</h3>
+            <p>面向工作室、MCN 和 IP 项目方，提供风格锁定、角色一致性、人工复核和批量交付。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>八、未来计划</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>阶段</th>
+              <th>目标</th>
+              <th>验收标准</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>第一阶段：内测版</td>
+              <td>继续打磨客户端，把流程做到少配置、少解释、少出错。</td>
+              <td>普通用户只需要上传剧本和点击创建，就能看到可交付结果。</td>
+            </tr>
+            <tr>
+              <td>第二阶段：真实模型接入</td>
+              <td>接入图片、视频、TTS 真实模型，但保留 Mock 模式做回归测试。</td>
+              <td>真实模型失败时可自动重试、扣费可追踪、成本可回算。</td>
+            </tr>
+            <tr>
+              <td>第三阶段：付费闭环</td>
+              <td>接入支付、充值、订单记录和账户权限，形成完整商业闭环。</td>
+              <td>客户用积分下单，管理员看到收入、消耗、毛利和异常订单。</td>
+            </tr>
+            <tr>
+              <td>第四阶段：规模化</td>
+              <td>支持团队协作、批量项目、模板市场、角色库复用。</td>
+              <td>一个运营人员可同时管理多个客户项目。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>九、风险控制</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>风险</th>
+              <th>表现</th>
+              <th>控制方式</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>真实模型成本失控</td>
+              <td>视频失败、反复重试、客户频繁返工。</td>
+              <td>积分套餐、返工次数、后台成本阈值、失败自动停止。</td>
+            </tr>
+            <tr>
+              <td>角色一致性不稳定</td>
+              <td>同一角色在不同镜头中脸、衣服、身高变化。</td>
+              <td>角色 Bible、参考图锁定、服装库、连续性 QA。</td>
+            </tr>
+            <tr>
+              <td>客户期望过高</td>
+              <td>把 AI 样片当成影视级成片要求。</td>
+              <td>套餐说明清楚区分样片、标准成片、定制成片。</td>
+            </tr>
+            <tr>
+              <td>内部数据泄露</td>
+              <td>客户看到真实成本或管理员入口。</td>
+              <td>账号角色隔离，客户端隐藏财务和后台入口。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>十、对外销售话术</h2>
+        <div class="grid cols-2">
+          <div class="card">
+            <h3>一句话介绍</h3>
+            <p>我们把小说、短剧本、漫画脚本快速转成可看的 AI 漫剧样片，客户只需要提供剧本和风格要求。</p>
+          </div>
+          <div class="card">
+            <h3>成交重点</h3>
+            <p>不要卖“AI 工具”，要卖“省人、省时间、可交付的视频成片”。客户关心结果，不关心后台模型。</p>
+          </div>
+          <div class="card">
+            <h3>适合报价方式</h3>
+            <p>前期按单集或分钟报价，成熟后用积分套餐；对大客户提供项目包和月度包。</p>
+          </div>
+          <div class="card">
+            <h3>风险控制说法</h3>
+            <p>真实模型成本只在后台计算，前台统一用积分，避免客户直接对比模型价格。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>十一、演示方式</h2>
+        <div class="timeline">
+          <div class="timeline-item">
+            <div class="time">第一步</div>
+            <div>
+              <h3>打开工作台</h3>
+              <p>桌面打开 AIComicWorkbench，双击“启动AI漫剧工作台.cmd”，进入首页。</p>
+            </div>
+          </div>
+          <div class="timeline-item">
+            <div class="time">第二步</div>
+            <div>
+              <h3>展示客户视角</h3>
+              <p>创建项目、上传剧本、查看进度和积分，强调客户不需要配置复杂参数。</p>
+            </div>
+          </div>
+          <div class="timeline-item">
+            <div class="time">第三步</div>
+            <div>
+              <h3>展示生产视角</h3>
+              <p>展示角色、分镜、工作流状态、QA 和成片交付，说明它是一条生产线。</p>
+            </div>
+          </div>
+          <div class="timeline-item">
+            <div class="time">第四步</div>
+            <div>
+              <h3>展示经营视角</h3>
+              <p>管理员端看成本、积分消耗、订单利润和异常扣费，说明未来可以做商业闭环。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>十二、结论</h2>
+        <div class="quote">
+          这套产品最值得继续做的地方，是它已经从“单点 AI 生成”变成了“可经营的内容生产系统”。
+          下一步不是急着烧 API 费用，而是继续把生产工作流、客户体验、管理员后台、成本控制和质检闭环打磨稳定。
+          等流程稳定后，再接真实模型，钱才会花在有效验证上。
+        </div>
+      </section>
+
+      <p class="footer">
+        本汇报页用于内部演示和商业沟通。当前版本优先验证产品闭环，真实付费 API 接入应放在流程稳定之后。
+      </p>
+    </main>
+  </body>
+</html>
